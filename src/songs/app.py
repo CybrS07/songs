@@ -1,11 +1,10 @@
 """Flask API + server for the React UI."""
-import hmac, html, os, secrets, shutil, threading, time, uuid
+import hmac, html, os, secrets, shutil, tempfile, threading, time, uuid
 from collections import defaultdict, deque
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
-from flask import Flask, abort, jsonify, request, send_from_directory, session
+from flask import Blueprint, Flask, abort, jsonify, redirect, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import config
@@ -13,10 +12,10 @@ from .downloader import download, get_info, is_playlist, playlist_urls
 
 PKG = Path(__file__).parent
 STATIC_DIR, ADMIN_DIR = PKG / "static", PKG / "admin"
-MEDIA_EXT = {".mp4", ".m4a", ".webm", ".mp3"}
+BASE = "/" + os.environ.get("BASE_PATH", "SongD").strip("/")
+ON_VERCEL = bool(os.environ.get("VERCEL"))
 YT_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}
 MAX_ITEMS = 20
-TTL = 3600  # downloaded files and finished jobs live one hour
 
 ADMIN_PATH = os.environ.get("ADMIN_PATH", "").strip("/")
 ADMIN_USER = os.environ.get("ADMIN_USER", "")
@@ -25,19 +24,18 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 ADMIN_ON = len(ADMIN_PATH) >= 8 and bool(ADMIN_USER) and len(ADMIN_PASSWORD) >= 12
 
 app = Flask(__name__, static_folder=None)
+site = Blueprint("site", __name__)
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
     SESSION_COOKIE_NAME="sid", SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE") == "1",
+    SESSION_COOKIE_SECURE=ON_VERCEL or os.environ.get("COOKIE_SECURE") == "1",
     PERMANENT_SESSION_LIFETIME=86400, MAX_CONTENT_LENGTH=64 * 1024,
 )
-if os.environ.get("TRUST_PROXY") == "1":
+if ON_VERCEL or os.environ.get("TRUST_PROXY") == "1":
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
-# shortcut: jobs and rate limits live in memory, so run ONE worker; use Redis to scale out.
-jobs: dict[str, dict] = {}
+# shortcut: rate limits are per server instance; use a shared store if abuse shows up.
 hits: dict[tuple, deque] = defaultdict(deque)
-pool = ThreadPoolExecutor(max_workers=3)
 
 def limit(name, count, window):
     q, now = hits[(name, request.remote_addr)], time.time()
@@ -46,29 +44,6 @@ def limit(name, count, window):
     if len(q) >= count:
         abort(429, "Too many requests. Try again in a few minutes.")
     q.append(now)
-
-def user_id():
-    if "uid" not in session:
-        session["uid"] = uuid.uuid4().hex
-        session.permanent = True
-    return session["uid"]
-
-def user_dir() -> Path:
-    d = config.DATA_DIR / "files" / user_id()
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-def cleanup():
-    old = time.time() - TTL
-    for f in (config.DATA_DIR / "files").glob("*/*"):
-        if f.is_file() and f.stat().st_mtime < old:
-            f.unlink(missing_ok=True)
-    for d in (config.DATA_DIR / "files").glob("*"):
-        if d.stat().st_mtime < old and not any(d.iterdir()):
-            shutil.rmtree(d, ignore_errors=True)
-    for k, j in list(jobs.items()):
-        if j["status"] in ("done", "error") and j["created"] < old:
-            jobs.pop(k, None)
 
 def valid_url(u):
     if not isinstance(u, str) or len(u) > 300:
@@ -88,7 +63,7 @@ def guard():
 @app.after_request
 def headers(r):
     r.headers.update({
-        "Content-Security-Policy": "default-src 'self'; img-src 'self' https: data:; media-src 'self'; "
+        "Content-Security-Policy": "default-src 'self'; img-src 'self' https: data:; media-src 'self' blob:; "
                                    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
@@ -103,17 +78,18 @@ def headers(r):
 def err(e):
     return jsonify(error=e.description), e.code
 
-@app.get("/api/health")
+@site.get("/api/health")
 def health():
     return jsonify(ok=True)
 
-@app.get("/api/config")
+@site.get("/api/config")
 def site_config():
-    user_id()  # issues the visitor cookie
-    c = config.load()
-    return jsonify(c)
+    if "uid" not in session:  # the visitor cookie
+        session["uid"] = uuid.uuid4().hex
+        session.permanent = True
+    return jsonify(config.load())
 
-@app.post("/api/info")
+@site.post("/api/info")
 def info():
     limit("info", 20, 600)
     raw = (request.get_json(silent=True) or {}).get("urls")
@@ -134,76 +110,33 @@ def info():
             errors.append({"url": u, "error": "Could not read that video."})
     return jsonify(items=items, errors=errors)
 
-def run_job(job):
-    def update(pct, msg):
-        job.update(progress=round(pct, 1), message=msg)
-    job.update(status="running", message="Starting")
+@site.post("/api/get")
+def get_file():
+    """Download in this request and stream the file back; nothing is kept on the server."""
+    limit("download", 20, 600)
+    d = request.get_json(silent=True) or {}
+    if not valid_url(d.get("url")):
+        return jsonify(error="Only https YouTube links are accepted."), 400
+    res = str(d.get("resolution") or "")
+    tmp = Path(tempfile.mkdtemp())
     try:
-        path = download(job["url"], job["kind"], job["resolution"], update, dest=job["dest"])
-        job.update(status="done", file=path.name, progress=100, message="Done")
+        path = download(d["url"], "video" if d.get("kind") == "video" else "audio",
+                        res if res.rstrip("p").isdigit() else None, lambda *_: None, dest=tmp)
     except Exception:
         app.logger.exception("download failed")
-        job.update(status="error", message="Download failed. Try another video or a shorter one.")
+        shutil.rmtree(tmp, ignore_errors=True)
+        return jsonify(error="Download failed. Try another video or a shorter one."), 502
 
-def my_jobs():
-    return [j for j in list(jobs.values()) if j["owner"] == user_id()]
+    def stream():  # streamed responses are not held to Vercel's 4.5 MB limit
+        try:
+            with path.open("rb") as f:
+                while chunk := f.read(256 * 1024):
+                    yield chunk
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
-@app.post("/api/download")
-def start_download():
-    limit("download", 10, 600)
-    cleanup()
-    items = (request.get_json(silent=True) or {}).get("items")
-    if not isinstance(items, list) or not items or not all(isinstance(i, dict) and valid_url(i.get("url")) for i in items):
-        return jsonify(error="Nothing valid to download."), 400
-    active = sum(j["status"] in ("queued", "running") for j in my_jobs())
-    if active + len(items) > MAX_ITEMS:
-        return jsonify(error=f"Queue limit is {MAX_ITEMS}."), 400
-    dest = user_dir()
-    for it in items:
-        thumb = str(it.get("thumbnail") or "")
-        res = str(it.get("resolution") or "")
-        jid = uuid.uuid4().hex
-        jobs[jid] = job = {
-            "id": jid, "owner": user_id(), "url": it["url"], "title": str(it.get("title") or it["url"])[:200],
-            "thumbnail": thumb if thumb.startswith("https://") else None,
-            "kind": "video" if it.get("kind") == "video" else "audio",
-            "resolution": res if res.rstrip("p").isdigit() else None,
-            "status": "queued", "progress": 0, "message": "Waiting in queue", "file": None,
-            "dest": dest, "created": time.time(),
-        }
-        pool.submit(run_job, job)
-    return jsonify(ok=True)
-
-@app.get("/api/jobs")
-def list_jobs():
-    return jsonify([{k: v for k, v in j.items() if k not in ("dest", "owner")} for j in my_jobs()])
-
-@app.post("/api/jobs/clear")
-def clear_jobs():
-    for j in my_jobs():
-        if j["status"] in ("done", "error"):
-            jobs.pop(j["id"], None)
-    return jsonify(ok=True)
-
-@app.get("/api/files")
-def files():
-    cleanup()
-    found = sorted((p for p in user_dir().iterdir() if p.suffix.lower() in MEDIA_EXT),
-                   key=lambda p: p.stat().st_mtime, reverse=True)
-    return jsonify([{"name": p.name, "size": p.stat().st_size,
-                     "type": "audio" if p.suffix.lower() in (".m4a", ".mp3") else "video"} for p in found])
-
-@app.get("/files/<name>")
-def serve_file(name):
-    return send_from_directory(user_dir(), name, as_attachment=request.args.get("dl") == "1")
-
-@app.delete("/api/files/<name>")
-def delete_file(name):
-    path = user_dir() / name
-    if path.resolve().parent != user_dir().resolve() or not path.is_file():
-        abort(404)
-    path.unlink()
-    return jsonify(ok=True)
+    return app.response_class(stream(), mimetype="video/mp4" if path.suffix == ".mp4" else "audio/mp4",
+                              headers={"X-File-Name": quote(path.name), "Cache-Control": "no-store"})
 
 # ---------- admin (hidden path, not in the public bundle or robots.txt) ----------
 
@@ -214,15 +147,15 @@ def need_admin():
         abort(404)
 
 if ADMIN_ON:
-    @app.get(f"/{ADMIN_PATH}")
+    @site.get(f"/{ADMIN_PATH}")
     def admin_page():
-        return (ADMIN_DIR / "admin.html").read_text(encoding="utf-8").replace("{js}", f"/{ADMIN_PATH}/admin.js")
+        return (ADMIN_DIR / "admin.html").read_text(encoding="utf-8").replace("{js}", f"{BASE}/{ADMIN_PATH}/admin.js").replace("/legal.css", f"{BASE}/legal.css")
 
-    @app.get(f"/{ADMIN_PATH}/admin.js")
+    @site.get(f"/{ADMIN_PATH}/admin.js")
     def admin_js():
         return send_from_directory(ADMIN_DIR, "admin.js")
 
-    @app.post(f"/{ADMIN_PATH}/login")
+    @site.post(f"/{ADMIN_PATH}/login")
     def admin_login():
         limit("login", 5, 900)
         d = request.get_json(silent=True) or {}
@@ -234,17 +167,21 @@ if ADMIN_ON:
         session["admin"] = time.time() + 3600
         return jsonify(ok=True)
 
-    @app.get(f"/{ADMIN_PATH}/config")
+    @site.get(f"/{ADMIN_PATH}/config")
     def admin_get():
         need_admin()
-        return jsonify(config=config.load(), templates=config.TEMPLATES, limits=config.LIMITS)
+        return jsonify(config=config.load(fresh=True), templates=config.TEMPLATES, limits=config.LIMITS, choices=config.CHOICES)
 
-    @app.post(f"/{ADMIN_PATH}/config")
+    @site.post(f"/{ADMIN_PATH}/config")
     def admin_save():
         need_admin()
-        return jsonify(config=config.save(request.get_json(silent=True)))
+        try:
+            return jsonify(config=config.save(request.get_json(silent=True)))
+        except OSError:
+            app.logger.exception("saving settings failed")
+            return jsonify(error="Could not save. Check ADMIN_GH_TOKEN."), 502
 
-    @app.post(f"/{ADMIN_PATH}/logout")
+    @site.post(f"/{ADMIN_PATH}/logout")
     def admin_logout():
         session.clear()
         return jsonify(ok=True)
@@ -253,16 +190,20 @@ if ADMIN_ON:
 
 @app.get("/robots.txt")
 def robots():
-    return "User-agent: *\nDisallow: /api/\nDisallow: /files/\n", 200, {"Content-Type": "text/plain"}
+    return f"User-agent: *\nDisallow: {BASE}/api/\n", 200, {"Content-Type": "text/plain"}
 
-@app.get("/privacy")
+@site.get("/privacy")
 def privacy():
     c = config.load()
     page = (PKG / "privacy.html").read_text(encoding="utf-8")
     contact = c["contact_email"] or "the links in the site footer"
-    return page.replace("{title}", html.escape(c["title"])).replace("{contact}", html.escape(contact))
+    return page.replace("{base}", BASE).replace("{title}", html.escape(c["title"])).replace("{contact}", html.escape(contact))
 
 @app.get("/")
+def root():
+    return redirect(BASE + "/")
+
+@site.get("/")
 def index():
     f = STATIC_DIR / "index.html"
     if not f.exists():
@@ -274,12 +215,14 @@ def index():
             f'<meta property="og:description" content="{d}"><meta name="twitter:card" content="summary">')
     return f.read_text(encoding="utf-8").replace("<title>app</title>", meta)
 
-@app.get("/<path:path>")
+@site.get("/<path:path>")
 def static_files(path):
     return send_from_directory(STATIC_DIR, path)
+
+app.register_blueprint(site, url_prefix=BASE)
 
 def run(host="127.0.0.1", port=5000, open_browser=True):
     if open_browser:
         import webbrowser
-        threading.Timer(1, lambda: webbrowser.open(f"http://{host}:{port}")).start()
+        threading.Timer(1, lambda: webbrowser.open(f"http://{host}:{port}{BASE}/")).start()
     app.run(host=host, port=port, threaded=True)

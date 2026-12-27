@@ -8,15 +8,14 @@
 
 Admin panel: `http://127.0.0.1:5000/<ADMIN_PATH>`. It is off (404) until ADMIN_PATH (8+), ADMIN_USER and ADMIN_PASSWORD (12+) are set.
 
-## Deploy (Render free plan, from GitHub)
-1. Push to GitHub. In Render: New > Blueprint > pick the repo (uses render.yaml).
-2. Copy the service ID (starts with `srv-`) and create a Render API key.
-3. GitHub > Settings > Secrets and variables > Actions.
-   - **Secrets** (hidden): `RENDER_API_KEY`, `SECRET_KEY`, `ADMIN_PATH`, `ADMIN_USER`, `ADMIN_PASSWORD`
-   - **Variables** (readable): `RENDER_SERVICE_ID`, `SITE_URL`, optional `MAX_MINUTES`
-4. Actions > Deploy > Run workflow. Later pushes deploy by themselves.
+## Deploy (Vercel, from GitHub)
+The app is served under `/SongD`. The Deploy action copies your GitHub secrets to Vercel and deploys.
 
-The free plan sleeps after 15 idle minutes and wipes its disk. To keep admin changes, copy the JSON shown in the panel into `src/songs/site.json`, run `uv run python scripts/integrity.py update` and commit both.
+GitHub > Settings > Secrets and variables > Actions:
+- **Secrets:** `VERCEL_TOKEN`, `SECRET_KEY`, `ADMIN_PATH`, `ADMIN_USER`, `ADMIN_PASSWORD` (12+), `ADMIN_GH_TOKEN`
+- **Variables:** `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, `SITE_URL` (ends in `/SongD`)
+
+`ADMIN_GH_TOKEN` is a fine-grained GitHub token for this repo only (Contents: read and write). It lets admin changes persist.
 
 ## Change detection
 After an intended change run `uv run python scripts/integrity.py update` and commit `integrity.json`.

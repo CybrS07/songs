@@ -1,9 +1,6 @@
 {
-  "version": 2,
-  "buildCommand": "cd web && npm ci && npm run build",
-  "outputDirectory": "web/dist",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "git": { "deploymentEnabled": false },
+  "functions": { "index.py": { "maxDuration": 300, "excludeFiles": "{web/**,tests/**}" } }
 }

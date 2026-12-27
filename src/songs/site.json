@@ -1,0 +1,63 @@
+{
+  "title": "Songs Downloader",
+  "description": "Download audio or video you own or have permission to save.",
+  "keywords": "audio download, video download, playlist",
+  "placeholder": "Paste YouTube links or playlists, one per line",
+  "hint": "Ctrl+Enter to add. Playlists get expanded.",
+  "footer": "Copyright reserved 2026 by cybrdrf",
+  "contact_email": "",
+  "colors": {
+    "bg": "#04041f",
+    "card": "#181b22",
+    "accent": "#e5484d",
+    "text": "#e8eaed"
+  },
+  "animated_background": true,
+  "background_style": "aurora",
+  "aurora_colors": {
+    "first": "#3b47ff",
+    "second": "#863bff",
+    "third": "#e5484d"
+  },
+  "icon": "note",
+  "card_radius": "12",
+  "font": "system",
+  "animated_title": true,
+  "click_sparks": true,
+  "spotlight_cards": true,
+  "add_button": "Add links",
+  "download_button": "Download",
+  "animated_icons": true,
+  "sections": [
+    {
+      "name": "input",
+      "visible": true
+    },
+    {
+      "name": "pending",
+      "visible": true
+    },
+    {
+      "name": "queue",
+      "visible": true
+    },
+    {
+      "name": "library",
+      "visible": true
+    }
+  ],
+  "links": [
+    {
+      "label": "Instagram",
+      "url": ""
+    },
+    {
+      "label": "GitHub",
+      "url": ""
+    },
+    {
+      "label": "YouTube",
+      "url": ""
+    }
+  ]
+}

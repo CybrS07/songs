@@ -88,3 +88,11 @@ footer nav { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap;
 footer a, a.btn { color: var(--text); }
 a.btn { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-size: 13px; text-decoration: none; }
 .notice { text-align: center; color: var(--muted); font-size: 13px; }
+body { font-family: var(--font, system-ui, sans-serif); }
+.card { border-radius: var(--radius, 12px); }
+.backdrop { opacity: 0.85; }
+.spot.spotlight-card, .spot { background: transparent; border: 0; padding: 0; display: block; }
+h1 p { margin: 0; }
+.bar .running { width: 40%; height: 100%; animation: slide 1.2s ease-in-out infinite alternate; background: var(--accent); }
+.bar .done, .bar .error { width: 100%; height: 100%; }
+@keyframes slide { to { transform: translateX(150%); } }

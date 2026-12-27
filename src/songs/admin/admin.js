@@ -33,11 +33,18 @@ function field(obj, key) {
   }
   if (typeof v === 'object')
     return el('fieldset', {}, el('legend', { textContent: key }), ...Object.keys(v).map((k) => field(v, k)))
+  const name = String(key).replaceAll('_', ' ')
+  if (meta.choices[key]?.length) {
+    const pick = el('select', {}, ...meta.choices[key].map((c) => el('option', { textContent: c })))
+    pick.value = v
+    pick.onchange = () => { obj[key] = pick.value }
+    return el('label', {}, `${name} `, pick)
+  }
   const bool = typeof v === 'boolean'
   const input = el('input', { type: bool ? 'checkbox' : String(v).startsWith('#') ? 'color' : 'text' })
   input[bool ? 'checked' : 'value'] = v
   input.oninput = () => { obj[key] = bool ? input.checked : input.value }
-  return el('label', {}, `${key} `, input)
+  return el('label', {}, `${name} `, input)
 }
 function draw() {
   const form = el('form', {}, ...Object.keys(data).map((k) => field(data, k)),
@@ -45,13 +52,10 @@ function draw() {
     el('button', { type: 'button', textContent: 'Sign out', onclick: () => call('/logout', {}).then(() => location.reload()) }))
   form.onsubmit = (e) => {
     e.preventDefault()
-    call('/config', data).then((d) => { data = d.config; draw(); msg.textContent = 'Saved. Invalid links are cleared.' })
+    call('/config', data).then((d) => { data = d.config; draw(); msg.textContent = 'Saved. The live site updates after it redeploys (a few minutes).' })
       .catch((x) => { msg.textContent = x.message })
   }
-  const keep = el('details', {}, el('summary', { textContent: 'Keep settings on free hosting' }),
-    el('p', { textContent: 'Save first, then copy this into src/songs/site.json in your GitHub repo.' }),
-    el('textarea', { readOnly: true, rows: 12, cols: 60, value: JSON.stringify(data, null, 2) }))
-  root.replaceChildren(el('h1', { textContent: 'Site settings' }), msg, form, keep)
+  root.replaceChildren(el('h1', { textContent: 'Site settings' }), msg, form)
 }
 async function open() {
   meta = await call('/config'); data = meta.config; draw()

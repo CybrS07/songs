@@ -8,7 +8,8 @@ for _line in (ROOT / ".env").read_text(encoding="utf-8").splitlines() if (ROOT /
     if _s and not _k.lstrip().startswith("#"):
         os.environ.setdefault(_k.strip(), _v.strip().strip("\"'"))
 
-DATA_DIR = Path(os.environ.get("DATA_DIR") or ROOT / "data")
+DEFAULT_DATA = Path("/tmp/songs-data") if os.environ.get("VERCEL") else (ROOT / "data")
+DATA_DIR = Path(os.environ.get("DATA_DIR") or DEFAULT_DATA)
 SECTIONS = ["input", "pending", "queue", "library"]
 DEFAULTS = {
     "title": "Songs Downloader",
@@ -49,7 +50,6 @@ def _clean(value, default, key=""):
 
 def load() -> dict:
     raw = {}
-    # Free hosts wipe DATA_DIR, so a site.json committed next to this file is the lasting copy.
     for path in (DATA_DIR / "site.json", Path(__file__).with_name("site.json")):
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))

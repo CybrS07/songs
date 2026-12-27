@@ -13,20 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv run python scripts/integrity.py check
-      - name: Send GitHub secrets to Render, then deploy
+      - name: Deploy to Vercel
         env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          SERVICE: ${{ vars.RENDER_SERVICE_ID }}
-          SECRET_KEY: ${{ secrets.SECRET_KEY }}
-          ADMIN_PATH: ${{ secrets.ADMIN_PATH }}
-          ADMIN_USER: ${{ secrets.ADMIN_USER }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          MAX_MINUTES: ${{ vars.MAX_MINUTES }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: |
-          api="https://api.render.com/v1/services/$SERVICE"
-          auth="Authorization: Bearer $RENDER_API_KEY"
-          for k in SECRET_KEY ADMIN_PATH ADMIN_USER ADMIN_PASSWORD MAX_MINUTES; do
-            [ -z "${!k}" ] && continue
-            jq -n --arg v "${!k}" '{value:$v}' | curl -fsS -o /dev/null -X PUT -H "$auth" -H "Content-Type: application/json" --data @- "$api/env-vars/$k"
-          done
-          curl -fsS -o /dev/null -X POST -H "$auth" "$api/deploys"
+          npx --yes vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          npx --yes vercel build --prod --token="$VERCEL_TOKEN"
+          npx --yes vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"

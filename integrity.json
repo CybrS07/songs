@@ -1,6 +1,6 @@
 {
  "src/songs/__init__.py": "cc833fbd3a6bf27df19b79a72bbc8b51578d301d869c52a4553a03cb1050264b",
- "src/songs/app.py": "9087d088baf94958ed71ed40daeccc183f637f40ab3f5bdfb07bcce26b0ecbe9",
+ "src/songs/app.py": "75e8eab2f10fd40af5e5992f1a807c6fa53754ae04bdc209565f96132c6e55d1",
  "src/songs/config.py": "f2bea2edc41b740fc436fcb832c1c3545eebdb5c37bfbb37387e1f119a822014",
  "src/songs/downloader.py": "ec05a06359a4fd91684b2739ca9b398869fce5fe93346c45a4e903d36a2a4977",
  "src/songs/privacy.html": "4078438a56f0aa14df753c95e01754ddca2653c6e9c9c573d4eb366401585dd1",

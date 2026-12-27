@@ -107,6 +107,7 @@ def info():
         try:
             items.append(get_info(u))
         except Exception:
+            app.logger.exception("could not read video")
             errors.append({"url": u, "error": "Could not read that video."})
     return jsonify(items=items, errors=errors)
 

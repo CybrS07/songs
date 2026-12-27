@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: songs-downloader
+    runtime: docker
+    plan: free
+    autoDeploy: false   # GitHub Actions deploys after syncing secrets
+    healthCheckPath: /api/health

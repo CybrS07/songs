@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import FolderSettings from './FolderSettings'
-import { api, fileUrl, fmtSize, fmtTime, type Job, type Kind, type MediaFile, type VideoInfo } from './api'
+import { api, fileUrl, fmtSize, fmtTime, type Job, type Kind, type SiteConfig, type MediaFile, type VideoInfo } from './api'
 
 interface Pending extends VideoInfo {
   selected: boolean
@@ -8,7 +7,14 @@ interface Pending extends VideoInfo {
   resolution: string
 }
 
+function Icon({ d }: { d: string }) {
+  return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={d} /></svg>
+}
+const NOTE = 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'
+const FILM = 'M3 5h18v14H3zM10 9l5 3-5 3z'
+
 export default function App() {
+  const [site, setSite] = useState<SiteConfig | null>(null)
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -43,9 +49,14 @@ export default function App() {
   const loadFiles = useCallback(() => api.files().then(setFiles).catch(() => {}), [])
   const loadFilesRef = useRef(loadFiles)
 
+  // Config first: it issues the visitor cookie the other calls rely on.
   useEffect(() => {
-    loadFiles()
-  }, [loadFiles])
+    api.config().then((c) => {
+      for (const [k, v] of Object.entries(c.colors)) document.documentElement.style.setProperty(`--${k}`, v)
+      setSite(c)
+      loadFiles()
+    }).catch(() => setOnline(false))
+  }, [loadFiles, online])
 
   // Poll the queue while anything is active; refresh the library when jobs finish.
   const active = jobs.some((j) => j.status === 'queued' || j.status === 'running')
@@ -60,11 +71,12 @@ export default function App() {
           loadFiles()
         }
       })
+    if (!site) return
     tick()
     if (!active) return
     const t = setInterval(tick, 700)
     return () => clearInterval(t)
-  }, [active, loadFiles])
+  }, [active, loadFiles, site])
 
   async function addLinks() {
     const urls = text.split(/[\s,]+/).filter(Boolean)
@@ -101,6 +113,7 @@ export default function App() {
 
   async function downloadSelected() {
     if (!selected.length) return
+    try {
     await api.download(
       selected.map((p) => ({
         url: p.url,
@@ -112,6 +125,9 @@ export default function App() {
     )
     setPending((ps) => ps.filter((p) => !p.selected))
     setJobs(await api.jobs())
+    } catch (e) {
+      setErrors([(e as Error).message])
+    }
   }
 
   async function remove(f: MediaFile) {
@@ -123,32 +139,24 @@ export default function App() {
 
   const finished = jobs.filter((j) => j.status === 'done' || j.status === 'error').length
 
-  return (
-    <main>
-      <h1>Songs Downloader</h1>
+  if (!site) return <main>{online ? 'Loading…' : 'Can’t reach the server. Retrying…'}</main>
 
-      {!online && (
-        <div className="banner">
-          Can’t reach the Python server on port 5000. Start it with <code>npm run dev</code> (or{' '}
-          <code>uv run songs</code>) — this page reconnects automatically.
-        </div>
-      )}
-
-      <FolderSettings onChange={loadFiles} />
-
-      {/* ---- add links ---- */}
+  const blocks = {
+    input: (
+      <>
       <section className="card">
         <textarea
           rows={3}
           value={text}
-          placeholder="Paste YouTube links or playlists — one per line"
+          placeholder={site?.placeholder}
+          aria-label="Links"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addLinks()
           }}
         />
         <div className="row spread">
-          <span className="muted">Ctrl+Enter to add · playlists get expanded</span>
+          <span className="muted">{site?.hint}</span>
           <button onClick={addLinks} disabled={loading || !text.trim()}>
             {loading ? 'Loading…' : 'Add links'}
           </button>
@@ -159,8 +167,10 @@ export default function App() {
           </div>
         ))}
       </section>
-
-      {/* ---- pending list ---- */}
+      </>
+    ),
+    pending: (
+      <>
       {pending.length > 0 && (
         <section className="card">
           <div className="row spread toolbar">
@@ -218,8 +228,10 @@ export default function App() {
           ))}
         </section>
       )}
-
-      {/* ---- queue ---- */}
+      </>
+    ),
+    queue: (
+      <>
       {jobs.length > 0 && (
         <>
           <div className="row spread">
@@ -254,8 +266,10 @@ export default function App() {
           </section>
         </>
       )}
-
-      {/* ---- library ---- */}
+      </>
+    ),
+    library: (
+      <>
       <h2>Downloaded</h2>
       <section className="card">
         {playing && (
@@ -271,7 +285,7 @@ export default function App() {
         {files.length === 0 && <div className="muted">Nothing yet.</div>}
         {files.map((f) => (
           <div key={f.name} className={`file ${playing?.name === f.name ? 'current' : ''}`}>
-            <span>{f.type === 'audio' ? '🎵' : '🎬'}</span>
+            <Icon d={f.type === 'audio' ? NOTE : FILM} />
             <span className="grow clip" title={f.name}>
               {f.name}
             </span>
@@ -279,15 +293,35 @@ export default function App() {
             <button className="ghost small" onClick={() => setPlaying(f)}>
               Play
             </button>
-            <a href={fileUrl(f.name, true)}>
-              <button className="ghost small">Save</button>
-            </a>
+            <a className="btn" href={fileUrl(f.name, true)}>Save</a>
             <button className="ghost small" onClick={() => remove(f)}>
               Delete
             </button>
           </div>
         ))}
       </section>
-    </main>
+      </>
+    ),
+  }
+  return (
+    <div className={site.animated_icons ? 'animate' : ''}>
+      {site.animated_background && <div className="backdrop" aria-hidden="true"><i /><i /><i /></div>}
+      <main>
+        <h1><Icon d={NOTE} /> {site.title}</h1>
+        {!online && <div className="banner">Can’t reach the server. This page reconnects automatically.</div>}
+        <p className="notice">Video downloads are limited to 480p (no HD) to discourage reuse. Good enough to watch and keep for yourself.</p>
+        <div className="center">
+            {site.sections.filter((s) => s.visible).map((s) => <div key={s.name}>{blocks[s.name]}</div>)}
+        </div>
+        <footer>
+          <p>{site.footer}</p>
+          <nav>
+            <a href="/privacy">Privacy policy</a>
+            {site.links.filter((l) => l.url).map((l) => <a key={l.label} href={l.url} target="_blank" rel="noopener noreferrer">{l.label}</a>)}
+          </nav>
+          <p className="muted">This site sets one cookie to keep your queue and files private to you.</p>
+        </footer>
+      </main>
+    </div>
   )
 }

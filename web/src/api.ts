@@ -29,7 +29,7 @@ export interface MediaFile {
 }
 
 async function req<T>(path: string, opts: RequestInit = {}): Promise<T> {
-  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts })
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'app' }, ...opts })
   const data = await r.json().catch(() => ({}))
   if (!r.ok) throw new Error(data.error || r.statusText)
   return data as T
@@ -42,23 +42,22 @@ export const api = {
       body: JSON.stringify({ urls }),
     }),
   download: (items: { url: string; title: string; thumbnail: string; kind: Kind; resolution: string | null }[]) =>
-    req<{ ids: string[] }>('/api/download', { method: 'POST', body: JSON.stringify({ items }) }),
+    req('/api/download', { method: 'POST', body: JSON.stringify({ items }) }),
   jobs: () => req<Job[]>('/api/jobs'),
   clearJobs: () => req('/api/jobs/clear', { method: 'POST' }),
   files: () => req<MediaFile[]>('/api/files'),
   deleteFile: (name: string) => req(`/api/files/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   health: () => req<{ ok: boolean }>('/api/health'),
-  settings: () => req<Settings>('/api/settings'),
-  saveSettings: (download_dir: string) =>
-    req<Settings>('/api/settings', { method: 'POST', body: JSON.stringify({ download_dir }) }),
-  browseFolder: () => req<Settings & { cancelled?: boolean }>('/api/settings/browse', { method: 'POST' }),
-  openFolder: () => req('/api/settings/open', { method: 'POST' }),
+  config: () => req<SiteConfig>('/api/config'),
 }
 
-export interface Settings {
-  download_dir: string
+export interface SiteConfig {
+  title: string; description: string; placeholder: string; hint: string; footer: string
+  colors: Record<'bg' | 'card' | 'accent' | 'text', string>
+  animated_background: boolean; animated_icons: boolean
+  sections: { name: 'input' | 'pending' | 'queue' | 'library'; visible: boolean }[]
+  links: { label: string; url: string }[]
 }
-
 export const fileUrl = (name: string, dl = false) =>
   `/files/${encodeURIComponent(name)}${dl ? '?dl=1' : ''}`
 

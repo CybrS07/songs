@@ -1,23 +1,29 @@
 # Songs Downloader
 
-Download YouTube videos or audio, one at a time or in bulk (playlists too), from a React web UI.
+## Run locally
+    cp .env.example .env     # fill it in
+    uv sync                  # Python (install uv first)
+    npm install
+    npm start                # http://127.0.0.1:5000
 
-## Run
+Admin panel: `http://127.0.0.1:5000/<ADMIN_PATH>`. It is off (404) until ADMIN_PATH (8+), ADMIN_USER and ADMIN_PASSWORD (12+) are set.
 
-From `d:\songs` (or from `web\`):
+## Deploy (Render free plan, from GitHub)
+1. Push to GitHub. In Render: New > Blueprint > pick the repo (uses render.yaml).
+2. Copy the service ID (starts with `srv-`) and create a Render API key.
+3. GitHub > Settings > Secrets and variables > Actions.
+   - **Secrets** (hidden): `RENDER_API_KEY`, `SECRET_KEY`, `ADMIN_PATH`, `ADMIN_USER`, `ADMIN_PASSWORD`
+   - **Variables** (readable): `RENDER_SERVICE_ID`, `SITE_URL`, optional `MAX_MINUTES`
+4. Actions > Deploy > Run workflow. Later pushes deploy by themselves.
 
-```
-npm install     # first time only
-npm run dev     # Python API (:5000) + live-reload React UI (:5173); browser opens when ready
-npm start       # build the UI and run the full app on :5000
-```
+The free plan sleeps after 15 idle minutes and wipes its disk. To keep admin changes, copy the JSON shown in the panel into `src/songs/site.json`, run `uv run python scripts/integrity.py update` and commit both.
 
-Without npm: `uv run songs` (serves the last built UI on :5000).
+## Change detection
+After an intended change run `uv run python scripts/integrity.py update` and commit `integrity.json`.
+The daily action fails if files or the live scripts differ. Turn on email under GitHub Settings > Notifications > Actions.
+Also enable branch protection and two-factor authentication: anyone who can push can also update the manifest.
 
-Ctrl+C stops both servers. If you see "port 5000 is already in use", an old copy
-is still running: close its terminal or end `songs-api` / `python` in Task Manager.
-
-## Download folder
-
-Set it at the top of the page: type a path, or click **Browse…** to open a folder
-picker on your PC. Saved in `~/.songs-downloader.json`; the default is `song/` in this project.
+## Limits
+- Video is capped at 480p (`MAX_HEIGHT` in downloader.py). This does not make copying permitted.
+- YouTube often blocks cloud server IPs, so test downloads on your host early.
+- Downloading may break YouTube's terms. Get legal advice before running it publicly.

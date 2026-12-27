@@ -11,3 +11,6 @@ wheels/
 
 node_modules/
 song
+.env
+data/
+tests/

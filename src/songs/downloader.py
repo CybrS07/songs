@@ -11,7 +11,11 @@ from typing import Callable
 import imageio_ffmpeg
 from pytubefix import Playlist, YouTube
 
-from .settings import get_download_dir
+import os
+
+# Fixed on purpose: no HD. Not an env or admin setting.
+MAX_HEIGHT = 480
+MAX_SECONDS = int(os.environ.get("MAX_MINUTES", "20")) * 60
 
 ProgressFn = Callable[[float, str], None]
 
@@ -31,7 +35,7 @@ def get_info(url: str) -> dict:
     except Exception:
         raise ValueError("Not a valid YouTube link.") from None
     resolutions = sorted(
-        {s.resolution for s in yt.streams.filter(only_video=True, file_extension="mp4") if s.resolution},
+        {s.resolution for s in yt.streams.filter(only_video=True, file_extension="mp4") if s.resolution and _res_num(s.resolution) <= MAX_HEIGHT},
         key=_res_num,
         reverse=True,
     )
@@ -65,10 +69,10 @@ def _unique(path: Path) -> Path:
 
 
 def download(url: str, kind: str = "audio", resolution: str | None = None,
-             progress: ProgressFn | None = None, dest: Path | None = None) -> Path:
+             progress: ProgressFn | None = None, dest: Path = Path("song")) -> Path:
     """Download a video. kind='audio' -> .m4a, kind='video' -> merged .mp4."""
     progress = progress or (lambda pct, msg: None)
-    dest = Path(dest) if dest else get_download_dir()
+    dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
 
     # Each stream download reports into its own slice of the 0-100 bar.
@@ -79,6 +83,8 @@ def download(url: str, kind: str = "audio", resolution: str | None = None,
         progress(span["start"] + done * span["size"], span["label"])
 
     yt = YouTube(url, on_progress_callback=on_progress)
+    if yt.length > MAX_SECONDS:
+        raise RuntimeError("Video is longer than the allowed limit.")
     title = safe_name(yt.title)
     audio = yt.streams.filter(only_audio=True, file_extension="mp4").order_by("abr").last()
     if audio is None:
@@ -92,7 +98,8 @@ def download(url: str, kind: str = "audio", resolution: str | None = None,
         return out
 
     # Video: prefer H.264 (avc1) mp4 for playback compatibility, at the asked resolution or best.
-    videos = list(yt.streams.filter(only_video=True, file_extension="mp4"))
+    videos = [s for s in yt.streams.filter(only_video=True, file_extension="mp4")
+              if s.resolution and _res_num(s.resolution) <= MAX_HEIGHT]
     if resolution:
         videos = [s for s in videos if s.resolution == resolution] or videos
     if not videos:

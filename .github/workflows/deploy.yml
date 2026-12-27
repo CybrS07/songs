@@ -1,0 +1,32 @@
+name: Deploy
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run python scripts/integrity.py check
+      - name: Send GitHub secrets to Render, then deploy
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          SERVICE: ${{ vars.RENDER_SERVICE_ID }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          ADMIN_PATH: ${{ secrets.ADMIN_PATH }}
+          ADMIN_USER: ${{ secrets.ADMIN_USER }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          MAX_MINUTES: ${{ vars.MAX_MINUTES }}
+        run: |
+          api="https://api.render.com/v1/services/$SERVICE"
+          auth="Authorization: Bearer $RENDER_API_KEY"
+          for k in SECRET_KEY ADMIN_PATH ADMIN_USER ADMIN_PASSWORD MAX_MINUTES; do
+            [ -z "${!k}" ] && continue
+            jq -n --arg v "${!k}" '{value:$v}' | curl -fsS -o /dev/null -X PUT -H "$auth" -H "Content-Type: application/json" --data @- "$api/env-vars/$k"
+          done
+          curl -fsS -o /dev/null -X POST -H "$auth" "$api/deploys"

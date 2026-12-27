@@ -1,0 +1,10 @@
+{
+  "name": "songs",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm install --prefix web",
+    "dev": "npm run dev --prefix web",
+    "start": "npm start --prefix web",
+    "build": "npm run build --prefix web"
+  }
+}
